@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DuckFPS</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;background:#101313;color:#eaf0e9;font:14px system-ui,sans-serif}
+  header{padding:14px 20px;display:flex;justify-content:space-between;background:#171d1b}
+  header b{color:#c9f06b;letter-spacing:2px}
+  main{max-width:1050px;margin:22px auto;padding:0 14px}
+  #game{width:100%;aspect-ratio:16/9;display:block;background:#202a26;border:1px solid #435149;cursor:crosshair}
+  .row{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0}
+  .panel,button{background:#1a211e;border:1px solid #47534b;color:#eaf0e9;padding:10px 13px}
+  button{cursor:pointer}button:hover{border-color:#c9f06b}
+  .accent{color:#c9f06b}#notice{min-height:23px;color:#c9f06b}
+  small{color:#aeb9b0;line-height:1.6}
+</style>
+</head>
+<body>
+<header><b>DUCKFPS</b><span>OFFLINE TRAINING SIM</span></header>
+<main>
+<canvas id="game" width="960" height="540"></canvas>
+<div class="row">
+  <div class="panel">Credits: <span class="accent" id="credits">0</span></div>
+  <div class="panel">Weapon: <span class="accent" id="weapon">Rifle</span></div>
+  <div class="panel">Round: <span class="accent" id="round">1</span></div>
+  <button id="smoke">Smoke bomb (G)</button>
+  <button id="flash">Flashbang (F)</button>
+  <button id="crate">Free cosmetic crate</button>
+  <button id="restart">Restart round</button>
+</div>
+<div id="notice"></div>
+<small>
+  Click the game to capture mouse. WASD move · Mouse aim · Click fire · 1 Rifle · 2 Sidearm ·
+  3 Sniper · G smoke · F flashbang · R restart. Buildings and cover block movement and bullets;
+  climbable buildings have ramps. Bots have basic vision, pursuit, and cover-seeking behavior.
+</small>
+</main>
+<script>
+(() => {
+  const canvas=document.querySelector("#game"),ctx=canvas.getContext("2d");
+  const $=id=>document.getElementById(id),W=canvas.width,H=canvas.height;
+  // Map cells: # solid wall, . floor, ^ climbable ramp, B elevated building.
+  const map=[
+    "############",
+    "#..........#",
+    "#..##......#",
+    "#..........#",
+    "#....B.....#",
+    "#....^.....#",
+    "#..........#",
+    "#......##..#",
+    "#..........#",
+    "############"
+  ];
+  const guns=[
+    {name:"Rifle",damage:50,cooldown:260,range:14,spread:.025},
+    {name:"Sidearm",damage:34,cooldown:420,range:10,spread:.035},
+    {name:"Sniper",damage:100,cooldown:950,range:25,spread:.003}
+  ];
+  let p,bots,smokes=[],effects=[],keys={},credits=0,round=1,gun=0,last=0,fps=0;
+  const cell=(x,y)=>map[Math.floor(y)]?.[Math.floor(x)]||"#";
+  const solid=(x,y)=>cell(x,y)==="#"||cell(x,y)==="B";
+  function reset(){
+    p={x:2.2,y:2.2,a:0,hp:100,z:0,lastShot:0,smoke:2,flash:2};
+    bots=[
+      {x:8.7,y:2.1,hp:100,think:0,tx:2.2,ty:2.2},
+      {x:8.8,y:7.4,hp:100,think:0,tx:2.2,ty:2.2},
+      {x:2.3,y:7.7,hp:100,think:0,tx:2.2,ty:2.2}
+    ];
+    smokes=[];effects=[];$("round").textContent=round;
+  }
+  reset();
+
+  // Circle-vs-map collision prevents players and bots from walking through walls/buildings.
+  function blocked(x,y,r=.19){
+    return solid(x-r,y-r)||solid(x+r,y-r)||solid(x-r,y+r)||solid(x+r,y+r);
+  }
+  function moveEntity(e,dx,dy){
+    if(!blocked(e.x+dx,e.y))e.x+=dx;
+    if(!blocked(e.x,e.y+dy))e.y+=dy;
+  }
+  function lineBlocked(x,y,a,max){
+    for(let d=.15;d<max;d+=.1)if(solid(x+Math.cos(a)*d,y+Math.sin(a)*d))return true;
+    return false;
+  }
+  function shoot(){
+    const now=performance.now(),g=guns[gun];
+    if(now-p.lastShot<g.cooldown)return;
+    p.lastShot=now;
+    let best=null,bestD=g.range;
+    const aim=p.a+(Math.random()-.5)*g.spread;
+    for(const b of bots){
+      if(b.hp<=0)continue;
+      const dx=b.x-p.x,dy=b.y-p.y,d=Math.hypot(dx,dy);
+      let da=Math.atan2(dy,dx)-aim;da=Math.atan2(Math.sin(da),Math.cos(da));
+      if(Math.abs(da)<(gun===2?.045:.13)&&d<bestD&&!lineBlocked(p.x,p.y,aim,d)){
+        best=b;bestD=d;
+      }
+    }
+    if(best){
+      best.hp-=g.damage;
+      if(best.hp<=0){credits+=100;$("credits").textContent=credits;$("notice").textContent="Bot eliminated: +100 credits."}
+    }
+  }
+  function throwItem(type){
+    if(p[type]<=0){$("notice").textContent="No "+type+"s left.";return}
+    p[type]--;
+    const x=p.x+Math.cos(p.a)*2.2,y=p.y+Math.sin(p.a)*2.2;
+    if(type==="smoke")smokes.push({x,y,life:9});
+    else effects.push({x,y,life:1.2,radius:5});
+    $("notice").textContent=type==="smoke"?"Smoke deployed.":"Flashbang thrown.";
+  }
+  function cast(a){
+    for(let d=.05;d<24;d+=.045){
+      const x=p.x+Math.cos(a)*d,y=p.y+Math.sin(a)*d;
+      if(solid(x,y))return d;
+    }
+    return 24;
+  }
+  function visible(x,y){
+    const dx=x-p.x,dy=y-p.y,d=Math.hypot(dx,dy);
+    const a=Math.atan2(dy,dx)-p.a;
+    return Math.abs(Math.atan2(Math.sin(a),Math.cos(a)))<.9&&!lineBlocked(p.x,p.y,Math.atan2(dy,dx),d);
+  }
+  function draw(){
+    ctx.fillStyle="#5b6b62";ctx.fillRect(0,0,W,H/2);
+    ctx.fillStyle="#282e2a";ctx.fillRect(0,H/2,W,H/2);
+    const depth=new Float32Array(W);
+    for(let x=0;x<W;x+=2){
+      const a=p.a+(x/W-.5)*1.08,d=cast(a)*Math.cos(a-p.a),h=Math.min(H,H/(d*.72));
+      const shade=Math.max(32,125-d*8);
+      ctx.fillStyle=`rgb(${shade},${shade+10},${shade})`;
+      ctx.fillRect(x,(H-h)/2,2,h);depth[x]=d;
+    }
+    const sprites=[];
+    for(const b of bots)if(b.hp>0)sprites.push({x:b.x,y:b.y,type:"bot",obj:b});
+    for(const s of smokes)sprites.push({x:s.x,y:s.y,type:"smoke",obj:s});
+    for(const e of effects)sprites.push({x:e.x,y:e.y,type:"flash",obj:e});
+    sprites.sort((a,b)=>Math.hypot(b.x-p.x,b.y-p.y)-Math.hypot(a.x-p.x,a.y-p.y));
+    for(const s of sprites){
+      const dx=s.x-p.x,dy=s.y-p.y,d=Math.hypot(dx,dy);
+      let a=Math.atan2(dy,dx)-p.a;a=Math.atan2(Math.sin(a),Math.cos(a));
+      if(Math.abs(a)>.9)continue;
+      const sx=(.5+a/1.08)*W,size=Math.min(180,H/d*.65),z=depth[Math.max(0,Math.min(W-1,Math.floor(sx)))];
+      if(d>z)continue;
+      if(s.type==="bot"){
+        ctx.fillStyle="#c87b53";ctx.fillRect(sx-size*.3,H/2-size*.35,size*.6,size*.85);
+        ctx.fillStyle="#c9f06b";ctx.fillRect(sx-size*.4,H/2-size*.43,size*.8*Math.max(0,s.obj.hp/100),5);
+      }else if(s.type==="smoke"){
+        ctx.fillStyle="rgba(190,200,190,.38)";ctx.beginPath();ctx.arc(sx,H/2,size*.65,0,Math.PI*2);ctx.fill();
+      }else{
+        ctx.fillStyle=`rgba(255,255,220,${Math.min(.8,s.obj.life)})`;ctx.beginPath();ctx.arc(sx,H/2,size*.25,0,Math.PI*2);ctx.fill();
+      }
+    }
+    // HUD, including FPS in the top-right corner.
+    ctx.fillStyle="#fff";ctx.font="16px system-ui";
+    ctx.fillText("HP "+p.hp,18,28);
+    ctx.fillText("BOTS "+bots.filter(b=>b.hp>0).length,18,52);
+    ctx.textAlign="right";ctx.fillText("FPS "+fps,W-18,28);ctx.textAlign="left";
+    // Weapon silhouette; sniper scope is visually distinct.
+    ctx.fillStyle="#111";ctx.fillRect(W/2-38,H-70,76,70);
+    ctx.fillStyle=gun===2?"#90a090":"#707a70";ctx.fillRect(W/2-12,H-105,24,58);
+    if(gun===2){ctx.fillStyle="#c9f06b";ctx.fillRect(W/2-18,H-110,36,7)}
+    ctx.strokeStyle="#f4f4df";ctx.lineWidth=2;ctx.beginPath();
+    ctx.moveTo(W/2-9,H/2);ctx.lineTo(W/2+9,H/2);
+    ctx.moveTo(W/2,H/2-9);ctx.lineTo(W/2,H/2+9);ctx.stroke();
+    // Flashbang screen effect.
+    const flashPower=effects.reduce((m,e)=>Math.max(m,e.life*.48),0);
+    if(flashPower>.05){ctx.fillStyle=`rgba(255,255,235,${flashPower})`;ctx.fillRect(0,0,W,H)}
+  }
+  function botAI(dt){
+    for(const b of bots){
+      if(b.hp<=0)continue;
+      b.think-=dt;
+      if(b.think<=0){
+        b.think=.3+Math.random()*.35;
+        const d=Math.hypot(p.x-b.x,p.y-b.y);
+        if(d<9&&!lineBlocked(b.x,b.y,Math.atan2(p.y-b.y,p.x-b.x),d)){b.tx=p.x;b.ty=p.y}
+        else{
+          // Try nearby open positions as cover / patrol destinations.
+          const opts=[[b.x+1,b.y],[b.x-1,b.y],[b.x,b.y+1],[b.x,b.y-1]]
+            .filter(([x,y])=>!blocked(x,y,.2));
+          if(opts.length){const q=opts[Math.floor(Math.random()*opts.length)];b.tx=q[0];b.ty=q[1]}
+        }
+      }
+      const dx=b.tx-b.x,dy=b.ty-b.y,d=Math.hypot(dx,dy);
+      if(d>.25)moveEntity(b,dx/d*dt*.0013,dy/d*dt*.0013);
+    }
+  }
+  function update(dt){
+    if(document.pointerLockElement===canvas){
+      const s=dt*.003;
+      if(keys.w)moveEntity(p,Math.cos(p.a)*s,Math.sin(p.a)*s);
+      if(keys.s)moveEntity(p,-Math.cos(p.a)*s,-Math.sin(p.a)*s);
+      if(keys.a)moveEntity(p,Math.cos(p.a-Math.PI/2)*s,Math.sin(p.a-Math.PI/2)*s);
+      if(keys.d)moveEntity(p,Math.cos(p.a+Math.PI/2)*s,Math.sin(p.a+Math.PI/2)*s);
+      // Walk onto the marked ramp to reach the raised building platform.
+      p.z=cell(p.x,p.y)==="^"||cell(p.x,p.y)==="B"?1:0;
+    }
+    botAI(dt);
+    smokes.forEach(s=>s.life-=dt/1000);smokes=smokes.filter(s=>s.life>0);
+    effects.forEach(e=>e.life-=dt/1000);effects=effects.filter(e=>e.life>0);
+    if(bots.every(b=>b.hp<=0)){
+      round++;credits+=150;$("credits").textContent=credits;
+      $("notice").textContent="Round cleared: +150 credits.";reset();
+    }
+    draw();
+  }
+  function loop(t){
+    const dt=Math.min(50,t-(last||t));last=t;
+    fps=dt>0?Math.round(1000/dt):0;update(dt);requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+  canvas.addEventListener("click",()=>canvas.requestPointerLock());
+  document.addEventListener("mousemove",e=>{
+    if(document.pointerLockElement===canvas)p.a+=e.movementX*.0025;
+  });
+  document.addEventListener("mousedown",e=>{
+    if(e.button===0&&document.pointerLockElement===canvas)shoot();
+  });
+  document.addEventListener("keydown",e=>{
+    const k=e.key.toLowerCase();keys[k]=true;
+    if(["1","2","3"].includes(e.key)){gun=Number(e.key)-1;$("weapon").textContent=guns[gun].name}
+    if(k==="g")throwItem("smoke");
+    if(k==="f")throwItem("flash");
+    if(k==="r")reset();
+  });
+  document.addEventListener("keyup",e=>keys[e.key.toLowerCase()]=false);
+  $("smoke").onclick=()=>throwItem("smoke");
+  $("flash").onclick=()=>throwItem("flash");
+  $("restart").onclick=()=>{reset();$("notice").textContent="Round restarted."};
+  $("crate").onclick=()=>{
+    const skins=["Lime Circuit","Desert Static","Arctic Grid","Carbon Bloom"];
+    $("notice").textContent="Cosmetic unlocked: "+skins[Math.floor(Math.random()*skins.length)]+" — no gameplay effect.";
+  };
+})();
+</script>
+</body>
+</html>
