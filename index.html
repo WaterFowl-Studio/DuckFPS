@@ -13,15 +13,18 @@
   #game{width:100%;aspect-ratio:16/9;display:block;background:#202a26;border:1px solid #435149;cursor:crosshair}
   .row{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0}
   .panel,button{background:#1a211e;border:1px solid #47534b;color:#eaf0e9;padding:10px 13px}
-  button{cursor:pointer}button:hover{border-color:#c9f06b}
-  .accent{color:#c9f06b}#notice{min-height:23px;color:#c9f06b}
+  button{cursor:pointer}
+  button:hover{border-color:#c9f06b}
+  .accent{color:#c9f06b}
+  #notice{min-height:23px;color:#c9f06b}
   small{color:#aeb9b0;line-height:1.6}
 </style>
 </head>
 <body>
-<header><b>DUCKFPS</b><span>OFFLINE TRAINING SIM</span></header>
+<header><b>DUCKFPS</b><span>DUCKFPS</span></header>
 <main>
 <canvas id="game" width="960" height="540"></canvas>
+
 <div class="row">
   <div class="panel">Credits: <span class="accent" id="credits">0</span></div>
   <div class="panel">Weapon: <span class="accent" id="weapon">Rifle</span></div>
@@ -31,19 +34,26 @@
   <button id="crate">Free cosmetic crate</button>
   <button id="restart">Restart round</button>
 </div>
+
 <div id="notice"></div>
+
 <small>
-  Click the game to capture mouse. WASD move · Mouse aim · Click fire · 1 Rifle · 2 Sidearm ·
-  3 Sniper · G smoke · F flashbang · R restart. Buildings and cover block movement and bullets;
-  climbable buildings have ramps. Bots have basic vision, pursuit, and cover-seeking behavior.
+  Click the game to capture mouse. WASD move · Mouse aim · Click fire ·
+  1 Rifle · 2 Sidearm · 3 Sniper · G smoke · F flashbang · R restart.
+  Find the ramp to get onto the raised platform.
 </small>
 </main>
+
 <script>
 (() => {
-  const canvas=document.querySelector("#game"),ctx=canvas.getContext("2d");
-  const $=id=>document.getElementById(id),W=canvas.width,H=canvas.height;
-  // Map cells: # solid wall, . floor, ^ climbable ramp, B elevated building.
-  const map=[
+  const canvas = document.querySelector("#game");
+  const ctx = canvas.getContext("2d");
+  const $ = id => document.getElementById(id);
+  const W = canvas.width;
+  const H = canvas.height;
+
+  // # = solid, . = open, ^ = ramp, B = raised platform.
+  const map = [
     "############",
     "#..........#",
     "#..##......#",
@@ -55,186 +65,382 @@
     "#..........#",
     "############"
   ];
-  const guns=[
-    {name:"Rifle",damage:50,cooldown:260,range:14,spread:.025},
-    {name:"Sidearm",damage:34,cooldown:420,range:10,spread:.035},
-    {name:"Sniper",damage:100,cooldown:950,range:25,spread:.003}
-  ];
-  let p,bots,smokes=[],effects=[],keys={},credits=0,round=1,gun=0,last=0,fps=0;
-  const cell=(x,y)=>map[Math.floor(y)]?.[Math.floor(x)]||"#";
-  const solid=(x,y)=>cell(x,y)==="#"||cell(x,y)==="B";
-  function reset(){
-    p={x:2.2,y:2.2,a:0,hp:100,z:0,lastShot:0,smoke:2,flash:2};
-    bots=[
-      {x:8.7,y:2.1,hp:100,think:0,tx:2.2,ty:2.2},
-      {x:8.8,y:7.4,hp:100,think:0,tx:2.2,ty:2.2},
-      {x:2.3,y:7.7,hp:100,think:0,tx:2.2,ty:2.2}
-    ];
-    smokes=[];effects=[];$("round").textContent=round;
-  }
-  reset();
 
-  // Circle-vs-map collision prevents players and bots from walking through walls/buildings.
-  function blocked(x,y,r=.19){
-    return solid(x-r,y-r)||solid(x+r,y-r)||solid(x-r,y+r)||solid(x+r,y+r);
+  const guns = [
+    {name:"Rifle", damage:50, cooldown:260, range:14, spread:.025},
+    {name:"Sidearm", damage:34, cooldown:420, range:10, spread:.035},
+    {name:"Sniper", damage:100, cooldown:950, range:25, spread:.003}
+  ];
+
+  let player, bots, smokes = [], effects = [];
+  let keys = {}, credits = 0, round = 1, gun = 0;
+  let last = 0, fps = 0;
+
+  const cell = (x, y) =>
+    map[Math.floor(y)]?.[Math.floor(x)] || "#";
+
+  const solid = (x, y) => {
+    const tile = cell(x, y);
+    return tile === "#" || tile === "B";
+  };
+
+  function reset() {
+    player = {
+      x:2.2, y:2.2, a:0, hp:100, z:0,
+      lastShot:0, smoke:2, flash:2
+    };
+
+    bots = [
+      {x:8.7, y:2.1, hp:100, think:0, tx:2.2, ty:2.2},
+      {x:8.8, y:7.4, hp:100, think:0, tx:2.2, ty:2.2},
+      {x:2.3, y:7.7, hp:100, think:0, tx:2.2, ty:2.2}
+    ];
+
+    smokes = [];
+    effects = [];
+    $("round").textContent = round;
   }
-  function moveEntity(e,dx,dy){
-    if(!blocked(e.x+dx,e.y))e.x+=dx;
-    if(!blocked(e.x,e.y+dy))e.y+=dy;
+
+  // Circle-to-map collision.
+  function blocked(x, y, r=.19) {
+    return solid(x-r,y-r) || solid(x+r,y-r) ||
+           solid(x-r,y+r) || solid(x+r,y+r);
   }
-  function lineBlocked(x,y,a,max){
-    for(let d=.15;d<max;d+=.1)if(solid(x+Math.cos(a)*d,y+Math.sin(a)*d))return true;
-    return false;
+
+  function moveEntity(entity, dx, dy) {
+    if (!blocked(entity.x + dx, entity.y)) entity.x += dx;
+    if (!blocked(entity.x, entity.y + dy)) entity.y += dy;
   }
-  function shoot(){
-    const now=performance.now(),g=guns[gun];
-    if(now-p.lastShot<g.cooldown)return;
-    p.lastShot=now;
-    let best=null,bestD=g.range;
-    const aim=p.a+(Math.random()-.5)*g.spread;
-    for(const b of bots){
-      if(b.hp<=0)continue;
-      const dx=b.x-p.x,dy=b.y-p.y,d=Math.hypot(dx,dy);
-      let da=Math.atan2(dy,dx)-aim;da=Math.atan2(Math.sin(da),Math.cos(da));
-      if(Math.abs(da)<(gun===2?.045:.13)&&d<bestD&&!lineBlocked(p.x,p.y,aim,d)){
-        best=b;bestD=d;
+
+  function lineBlocked(x, y, angle, max) {
+    for (let d=.15; d<max; d+=.1) {
+      if (solid(x + Math.cos(angle)*d, y + Math.sin(angle)*d)) {
+        return true;
       }
     }
-    if(best){
-      best.hp-=g.damage;
-      if(best.hp<=0){credits+=100;$("credits").textContent=credits;$("notice").textContent="Bot eliminated: +100 credits."}
+    return false;
+  }
+
+  function shoot() {
+    const now = performance.now();
+    const weapon = guns[gun];
+
+    if (now - player.lastShot < weapon.cooldown) return;
+    player.lastShot = now;
+
+    let best = null;
+    let bestDistance = weapon.range;
+    const aim = player.a + (Math.random()-.5)*weapon.spread;
+
+    for (const bot of bots) {
+      if (bot.hp <= 0) continue;
+
+      const dx = bot.x - player.x;
+      const dy = bot.y - player.y;
+      const distance = Math.hypot(dx, dy);
+      let angle = Math.atan2(dy, dx) - aim;
+      angle = Math.atan2(Math.sin(angle), Math.cos(angle));
+
+      if (
+        Math.abs(angle) < (gun === 2 ? .045 : .13) &&
+        distance < bestDistance &&
+        !lineBlocked(player.x, player.y, aim, distance)
+      ) {
+        best = bot;
+        bestDistance = distance;
+      }
+    }
+
+    if (best) {
+      best.hp -= weapon.damage;
+
+      if (best.hp <= 0) {
+        credits += 100;
+        $("credits").textContent = credits;
+        $("notice").textContent = "Bot cleared: +100 credits.";
+      }
     }
   }
-  function throwItem(type){
-    if(p[type]<=0){$("notice").textContent="No "+type+"s left.";return}
-    p[type]--;
-    const x=p.x+Math.cos(p.a)*2.2,y=p.y+Math.sin(p.a)*2.2;
-    if(type==="smoke")smokes.push({x,y,life:9});
-    else effects.push({x,y,life:1.2,radius:5});
-    $("notice").textContent=type==="smoke"?"Smoke deployed.":"Flashbang thrown.";
+
+  function throwItem(type) {
+    if (player[type] <= 0) {
+      $("notice").textContent = "No more available.";
+      return;
+    }
+
+    player[type]--;
+
+    const x = player.x + Math.cos(player.a)*2.2;
+    const y = player.y + Math.sin(player.a)*2.2;
+
+    if (type === "smoke") {
+      smokes.push({x, y, life:9});
+      $("notice").textContent = "Smoke released.";
+    } else {
+      effects.push({x, y, life:1.2, radius:5});
+      $("notice").textContent = "Flash released.";
+    }
   }
-  function cast(a){
-    for(let d=.05;d<24;d+=.045){
-      const x=p.x+Math.cos(a)*d,y=p.y+Math.sin(a)*d;
-      if(solid(x,y))return d;
+
+  function cast(angle) {
+    for (let distance=.05; distance<24; distance+=.045) {
+      const x = player.x + Math.cos(angle)*distance;
+      const y = player.y + Math.sin(angle)*distance;
+      if (solid(x, y)) return distance;
     }
     return 24;
   }
-  function visible(x,y){
-    const dx=x-p.x,dy=y-p.y,d=Math.hypot(dx,dy);
-    const a=Math.atan2(dy,dx)-p.a;
-    return Math.abs(Math.atan2(Math.sin(a),Math.cos(a)))<.9&&!lineBlocked(p.x,p.y,Math.atan2(dy,dx),d);
-  }
-  function draw(){
-    ctx.fillStyle="#5b6b62";ctx.fillRect(0,0,W,H/2);
-    ctx.fillStyle="#282e2a";ctx.fillRect(0,H/2,W,H/2);
-    const depth=new Float32Array(W);
-    for(let x=0;x<W;x+=2){
-      const a=p.a+(x/W-.5)*1.08,d=cast(a)*Math.cos(a-p.a),h=Math.min(H,H/(d*.72));
-      const shade=Math.max(32,125-d*8);
-      ctx.fillStyle=`rgb(${shade},${shade+10},${shade})`;
-      ctx.fillRect(x,(H-h)/2,2,h);depth[x]=d;
+
+  function draw() {
+    ctx.fillStyle = "#5b6b62";
+    ctx.fillRect(0, 0, W, H/2);
+    ctx.fillStyle = "#282e2a";
+    ctx.fillRect(0, H/2, W, H/2);
+
+    const depth = new Float32Array(W);
+
+    for (let x=0; x<W; x+=2) {
+      const angle = player.a + (x/W-.5)*1.08;
+      const distance = cast(angle)*Math.cos(angle-player.a);
+      const height = Math.min(H, H/(distance*.72));
+      const shade = Math.max(32, 125-distance*8);
+
+      ctx.fillStyle = `rgb(${shade},${shade+10},${shade})`;
+      ctx.fillRect(x, (H-height)/2, 2, height);
+      depth[x] = distance;
     }
-    const sprites=[];
-    for(const b of bots)if(b.hp>0)sprites.push({x:b.x,y:b.y,type:"bot",obj:b});
-    for(const s of smokes)sprites.push({x:s.x,y:s.y,type:"smoke",obj:s});
-    for(const e of effects)sprites.push({x:e.x,y:e.y,type:"flash",obj:e});
-    sprites.sort((a,b)=>Math.hypot(b.x-p.x,b.y-p.y)-Math.hypot(a.x-p.x,a.y-p.y));
-    for(const s of sprites){
-      const dx=s.x-p.x,dy=s.y-p.y,d=Math.hypot(dx,dy);
-      let a=Math.atan2(dy,dx)-p.a;a=Math.atan2(Math.sin(a),Math.cos(a));
-      if(Math.abs(a)>.9)continue;
-      const sx=(.5+a/1.08)*W,size=Math.min(180,H/d*.65),z=depth[Math.max(0,Math.min(W-1,Math.floor(sx)))];
-      if(d>z)continue;
-      if(s.type==="bot"){
-        ctx.fillStyle="#c87b53";ctx.fillRect(sx-size*.3,H/2-size*.35,size*.6,size*.85);
-        ctx.fillStyle="#c9f06b";ctx.fillRect(sx-size*.4,H/2-size*.43,size*.8*Math.max(0,s.obj.hp/100),5);
-      }else if(s.type==="smoke"){
-        ctx.fillStyle="rgba(190,200,190,.38)";ctx.beginPath();ctx.arc(sx,H/2,size*.65,0,Math.PI*2);ctx.fill();
-      }else{
-        ctx.fillStyle=`rgba(255,255,220,${Math.min(.8,s.obj.life)})`;ctx.beginPath();ctx.arc(sx,H/2,size*.25,0,Math.PI*2);ctx.fill();
+
+    const sprites = [];
+
+    for (const bot of bots) {
+      if (bot.hp > 0) sprites.push({x:bot.x, y:bot.y, type:"bot", obj:bot});
+    }
+
+    for (const smoke of smokes) {
+      sprites.push({x:smoke.x, y:smoke.y, type:"smoke", obj:smoke});
+    }
+
+    for (const effect of effects) {
+      sprites.push({x:effect.x, y:effect.y, type:"flash", obj:effect});
+    }
+
+    sprites.sort((a,b) =>
+      Math.hypot(b.x-player.x,b.y-player.y) -
+      Math.hypot(a.x-player.x,a.y-player.y)
+    );
+
+    for (const sprite of sprites) {
+      const dx = sprite.x-player.x;
+      const dy = sprite.y-player.y;
+      const distance = Math.hypot(dx,dy);
+      let angle = Math.atan2(dy,dx)-player.a;
+      angle = Math.atan2(Math.sin(angle),Math.cos(angle));
+
+      if (Math.abs(angle) > .9) continue;
+
+      const screenX = (.5+angle/1.08)*W;
+      const size = Math.min(180,H/distance*.65);
+      const column = Math.max(0,Math.min(W-1,Math.floor(screenX)));
+
+      if (distance > depth[column]) continue;
+
+      if (sprite.type === "bot") {
+        ctx.fillStyle = "#c87b53";
+        ctx.fillRect(screenX-size*.3,H/2-size*.35,size*.6,size*.85);
+        ctx.fillStyle = "#c9f06b";
+        ctx.fillRect(
+          screenX-size*.4,
+          H/2-size*.43,
+          size*.8*Math.max(0,sprite.obj.hp/100),
+          5
+        );
+      } else if (sprite.type === "smoke") {
+        ctx.fillStyle = "rgba(190,200,190,.38)";
+        ctx.beginPath();
+        ctx.arc(screenX,H/2,size*.65,0,Math.PI*2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = `rgba(255,255,220,${Math.min(.8,sprite.obj.life)})`;
+        ctx.beginPath();
+        ctx.arc(screenX,H/2,size*.25,0,Math.PI*2);
+        ctx.fill();
       }
     }
-    // HUD, including FPS in the top-right corner.
-    ctx.fillStyle="#fff";ctx.font="16px system-ui";
-    ctx.fillText("HP "+p.hp,18,28);
-    ctx.fillText("BOTS "+bots.filter(b=>b.hp>0).length,18,52);
-    ctx.textAlign="right";ctx.fillText("FPS "+fps,W-18,28);ctx.textAlign="left";
-    // Weapon silhouette; sniper scope is visually distinct.
-    ctx.fillStyle="#111";ctx.fillRect(W/2-38,H-70,76,70);
-    ctx.fillStyle=gun===2?"#90a090":"#707a70";ctx.fillRect(W/2-12,H-105,24,58);
-    if(gun===2){ctx.fillStyle="#c9f06b";ctx.fillRect(W/2-18,H-110,36,7)}
-    ctx.strokeStyle="#f4f4df";ctx.lineWidth=2;ctx.beginPath();
-    ctx.moveTo(W/2-9,H/2);ctx.lineTo(W/2+9,H/2);
-    ctx.moveTo(W/2,H/2-9);ctx.lineTo(W/2,H/2+9);ctx.stroke();
-    // Flashbang screen effect.
-    const flashPower=effects.reduce((m,e)=>Math.max(m,e.life*.48),0);
-    if(flashPower>.05){ctx.fillStyle=`rgba(255,255,235,${flashPower})`;ctx.fillRect(0,0,W,H)}
+
+    // Status and FPS display.
+    ctx.fillStyle = "#fff";
+    ctx.font = "16px system-ui";
+    ctx.fillText("HP " + player.hp,18,28);
+    ctx.fillText("BOTS " + bots.filter(b=>b.hp>0).length,18,52);
+    ctx.textAlign = "right";
+    ctx.fillText("FPS " + fps,W-18,28);
+    ctx.textAlign = "left";
+
+    // Held item.
+    ctx.fillStyle = "#111";
+    ctx.fillRect(W/2-38,H-70,76,70);
+    ctx.fillStyle = gun === 2 ? "#90a090" : "#707a70";
+    ctx.fillRect(W/2-12,H-105,24,58);
+
+    if (gun === 2) {
+      ctx.fillStyle = "#c9f06b";
+      ctx.fillRect(W/2-18,H-110,36,7);
+    }
+
+    // Aim marker.
+    ctx.strokeStyle = "#f4f4df";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(W/2-9,H/2);
+    ctx.lineTo(W/2+9,H/2);
+    ctx.moveTo(W/2,H/2-9);
+    ctx.lineTo(W/2,H/2+9);
+    ctx.stroke();
+
+    // Brief flash overlay.
+    const flashPower = effects.reduce(
+      (maximum,effect)=>Math.max(maximum,effect.life*.48),0
+    );
+
+    if (flashPower > .05) {
+      ctx.fillStyle = `rgba(255,255,235,${flashPower})`;
+      ctx.fillRect(0,0,W,H);
+    }
   }
-  function botAI(dt){
-    for(const b of bots){
-      if(b.hp<=0)continue;
-      b.think-=dt;
-      if(b.think<=0){
-        b.think=.3+Math.random()*.35;
-        const d=Math.hypot(p.x-b.x,p.y-b.y);
-        if(d<9&&!lineBlocked(b.x,b.y,Math.atan2(p.y-b.y,p.x-b.x),d)){b.tx=p.x;b.ty=p.y}
-        else{
-          // Try nearby open positions as cover / patrol destinations.
-          const opts=[[b.x+1,b.y],[b.x-1,b.y],[b.x,b.y+1],[b.x,b.y-1]]
-            .filter(([x,y])=>!blocked(x,y,.2));
-          if(opts.length){const q=opts[Math.floor(Math.random()*opts.length)];b.tx=q[0];b.ty=q[1]}
+
+  // Bots follow visible targets and otherwise move toward nearby open spaces.
+  function updateBots(dt) {
+    for (const bot of bots) {
+      if (bot.hp <= 0) continue;
+
+      bot.think -= dt;
+
+      if (bot.think <= 0) {
+        bot.think = .3 + Math.random()*.35;
+
+        const dx = player.x-bot.x;
+        const dy = player.y-bot.y;
+        const distance = Math.hypot(dx,dy);
+        const direction = Math.atan2(dy,dx);
+
+        if (
+          distance < 9 &&
+          !lineBlocked(bot.x,bot.y,direction,distance)
+        ) {
+          bot.tx = player.x;
+          bot.ty = player.y;
+        } else {
+          const choices = [
+            [bot.x+1,bot.y], [bot.x-1,bot.y],
+            [bot.x,bot.y+1], [bot.x,bot.y-1]
+          ].filter(([x,y])=>!blocked(x,y,.2));
+
+          if (choices.length) {
+            const target = choices[Math.floor(Math.random()*choices.length)];
+            bot.tx = target[0];
+            bot.ty = target[1];
+          }
         }
       }
-      const dx=b.tx-b.x,dy=b.ty-b.y,d=Math.hypot(dx,dy);
-      if(d>.25)moveEntity(b,dx/d*dt*.0013,dy/d*dt*.0013);
+
+      const dx = bot.tx-bot.x;
+      const dy = bot.ty-bot.y;
+      const distance = Math.hypot(dx,dy);
+
+      if (distance > .25) {
+        moveEntity(bot,dx/distance*dt*.0013,dy/distance*dt*.0013);
+      }
     }
   }
-  function update(dt){
-    if(document.pointerLockElement===canvas){
-      const s=dt*.003;
-      if(keys.w)moveEntity(p,Math.cos(p.a)*s,Math.sin(p.a)*s);
-      if(keys.s)moveEntity(p,-Math.cos(p.a)*s,-Math.sin(p.a)*s);
-      if(keys.a)moveEntity(p,Math.cos(p.a-Math.PI/2)*s,Math.sin(p.a-Math.PI/2)*s);
-      if(keys.d)moveEntity(p,Math.cos(p.a+Math.PI/2)*s,Math.sin(p.a+Math.PI/2)*s);
-      // Walk onto the marked ramp to reach the raised building platform.
-      p.z=cell(p.x,p.y)==="^"||cell(p.x,p.y)==="B"?1:0;
+
+  function update(dt) {
+    if (document.pointerLockElement === canvas) {
+      const speed = dt*.003;
+
+      if (keys.w) moveEntity(player,Math.cos(player.a)*speed,Math.sin(player.a)*speed);
+      if (keys.s) moveEntity(player,-Math.cos(player.a)*speed,-Math.sin(player.a)*speed);
+      if (keys.a) moveEntity(player,Math.cos(player.a-Math.PI/2)*speed,Math.sin(player.a-Math.PI/2)*speed);
+      if (keys.d) moveEntity(player,Math.cos(player.a+Math.PI/2)*speed,Math.sin(player.a+Math.PI/2)*speed);
+
+      const tile = cell(player.x,player.y);
+      player.z = tile === "^" || tile === "B" ? 1 : 0;
     }
-    botAI(dt);
-    smokes.forEach(s=>s.life-=dt/1000);smokes=smokes.filter(s=>s.life>0);
-    effects.forEach(e=>e.life-=dt/1000);effects=effects.filter(e=>e.life>0);
-    if(bots.every(b=>b.hp<=0)){
-      round++;credits+=150;$("credits").textContent=credits;
-      $("notice").textContent="Round cleared: +150 credits.";reset();
+
+    updateBots(dt);
+
+    smokes.forEach(smoke=>smoke.life-=dt/1000);
+    smokes = smokes.filter(smoke=>smoke.life>0);
+
+    effects.forEach(effect=>effect.life-=dt/1000);
+    effects = effects.filter(effect=>effect.life>0);
+
+    if (bots.every(bot=>bot.hp<=0)) {
+      round++;
+      credits += 150;
+      $("credits").textContent = credits;
+      $("notice").textContent = "Round cleared: +150 credits.";
+      reset();
     }
+
     draw();
   }
-  function loop(t){
-    const dt=Math.min(50,t-(last||t));last=t;
-    fps=dt>0?Math.round(1000/dt):0;update(dt);requestAnimationFrame(loop);
+
+  function loop(time) {
+    const dt = Math.min(50,time-(last||time));
+    last = time;
+    fps = dt > 0 ? Math.round(1000/dt) : 0;
+    update(dt);
+    requestAnimationFrame(loop);
   }
+
   requestAnimationFrame(loop);
+
   canvas.addEventListener("click",()=>canvas.requestPointerLock());
-  document.addEventListener("mousemove",e=>{
-    if(document.pointerLockElement===canvas)p.a+=e.movementX*.0025;
+
+  document.addEventListener("mousemove",event=>{
+    if (document.pointerLockElement === canvas) {
+      player.a += event.movementX*.0025;
+    }
   });
-  document.addEventListener("mousedown",e=>{
-    if(e.button===0&&document.pointerLockElement===canvas)shoot();
+
+  document.addEventListener("mousedown",event=>{
+    if (event.button === 0 && document.pointerLockElement === canvas) shoot();
   });
-  document.addEventListener("keydown",e=>{
-    const k=e.key.toLowerCase();keys[k]=true;
-    if(["1","2","3"].includes(e.key)){gun=Number(e.key)-1;$("weapon").textContent=guns[gun].name}
-    if(k==="g")throwItem("smoke");
-    if(k==="f")throwItem("flash");
-    if(k==="r")reset();
+
+  document.addEventListener("keydown",event=>{
+    const key = event.key.toLowerCase();
+    keys[key] = true;
+
+    if (["1","2","3"].includes(event.key)) {
+      gun = Number(event.key)-1;
+      $("weapon").textContent = guns[gun].name;
+    }
+
+    if (key === "g") throwItem("smoke");
+    if (key === "f") throwItem("flash");
+    if (key === "r") reset();
   });
-  document.addEventListener("keyup",e=>keys[e.key.toLowerCase()]=false);
-  $("smoke").onclick=()=>throwItem("smoke");
-  $("flash").onclick=()=>throwItem("flash");
-  $("restart").onclick=()=>{reset();$("notice").textContent="Round restarted."};
-  $("crate").onclick=()=>{
-    const skins=["Lime Circuit","Desert Static","Arctic Grid","Carbon Bloom"];
-    $("notice").textContent="Cosmetic unlocked: "+skins[Math.floor(Math.random()*skins.length)]+" — no gameplay effect.";
+
+  document.addEventListener("keyup",event=>{
+    keys[event.key.toLowerCase()] = false;
+  });
+
+  $("smoke").onclick = ()=>throwItem("smoke");
+  $("flash").onclick = ()=>throwItem("flash");
+  $("restart").onclick = ()=>{
+    reset();
+    $("notice").textContent = "Round restarted.";
+  };
+
+  $("crate").onclick = ()=>{
+    const skins = [
+      "Lime Circuit",
+      "Desert Static",
+      "Arctic Grid",
+      "Carbon Bloom"
+    ];
+    const skin = skins[Math.floor(Math.random()*skins.length)];
+    $("notice").textContent = "Cosmetic unlocked: "+skin+" — no gameplay effect.";
   };
 })();
 </script>
